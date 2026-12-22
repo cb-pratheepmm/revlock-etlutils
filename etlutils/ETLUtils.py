@@ -8,7 +8,6 @@ from datetime import timedelta
 from contextlib import suppress
 
 from pandas.api.types import is_datetime64_any_dtype as is_datetime
-from etlutils.date_format import format_date_column, format_date_objects
 from dateutil.relativedelta import relativedelta
 
 import ast
@@ -370,24 +369,14 @@ class ETLUtils:
         return df
 
     @staticmethod
-    def format_dates(df, format='%Y-%m-%d', date_columns=None):
-        # Columns that already hold datetimes are written as YYYY-MM-DD.
+    def format_dates(df, format='%Y-%m-%d'):
+        # Only columns that already hold datetimes are written as dates. Text and number columns are
+        # never parsed: guessing date columns from the first value blanked whole name and ID columns,
+        # such as Chargebee invoice numbers like 2020-02-1802 (ECSAPP-161389).
         date_cols = [
             column for column in df.columns if is_datetime(df[column])]
         for col in date_cols:
             df[col] = df[col].dt.strftime(format).replace('NaT', '')
-        # Known date columns held as text: format each value on its own and keep any value that is
-        # not an ISO date. Never guess date columns from the data: the guess blanked whole name and
-        # ID columns when their first value looked like a date (ECSAPP-161389).
-        listed = [col for col in date_columns or [] if col in df.columns and col not in date_cols]
-        for col in listed:
-            df[col] = format_date_column(df[col], format)
-        # Any other column: format only date objects (left by a concat with snapshot text), never text.
-        for col in df.columns:
-            if col not in date_cols and col not in listed:
-                formatted = format_date_objects(df[col], format)
-                if formatted is not df[col]:
-                    df[col] = formatted
         return df
 
 
@@ -871,14 +860,12 @@ class ETLUtils:
 
     # Compares the input new dataframe with an existing dataframe and returns data that have atleast one change.
     @staticmethod
-    def get_data_with_changes(stream, new_df, snapshot_dir, group_key, unique_key, ignore_columns=[], fillna_values=None, id_columns=None, precision_columns=None, precision=2, date_columns=None):
+    def get_data_with_changes(stream, new_df, snapshot_dir, group_key, unique_key, ignore_columns=[], fillna_values=None, id_columns=None, precision_columns=None, precision=2):
         checkpoint = datetime.datetime.utcnow()
 
         new_df = new_df.drop_duplicates(subset=unique_key, keep='first')
 
-        # date_columns: every date column of this stream, from the caller. Without it only datetime
-        # columns and date objects are formatted; text is never guessed to be a date.
-        new_df = ETLUtils.format_dates(new_df, date_columns=date_columns)
+        new_df = ETLUtils.format_dates(new_df)
 
         changed_data = None
         unchanged_data = None
